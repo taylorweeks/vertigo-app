@@ -20,6 +20,7 @@ import time
 import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from typing import Any
 
 import package
@@ -157,6 +158,15 @@ class Launcher:
             traceback.print_exc()
 
 
+class Server(ThreadingHTTPServer):
+    """Without Python's look-up of this computer's network name when it starts: on a Mac that can take half a minute."""
+    daemon_threads = True
+
+    def server_bind(self):
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def handler(launcher: Launcher):
     page = (here() / "launcher.html").read_text(encoding="utf-8")
     icon = (here() / "icon.png").read_bytes()
@@ -261,8 +271,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.dont_write_bytecode = True
 
     launcher = Launcher(args.app_port)
-    httpd = ThreadingHTTPServer(("127.0.0.1", args.port), handler(launcher))
-    httpd.daemon_threads = True
+    httpd = Server(("127.0.0.1", args.port), handler(launcher))
     threading.Thread(target=httpd.serve_forever, daemon=True, name="launcher").start()
     url = f"http://127.0.0.1:{httpd.server_address[1]}/"
 
