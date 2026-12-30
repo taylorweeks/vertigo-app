@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+dist/
+out/
+release/
+build.json
+modules.json
+version_info.txt
+.DS_Store
+*.db*

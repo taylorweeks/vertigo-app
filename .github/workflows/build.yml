@@ -1,0 +1,179 @@
+# Builds the launcher, Vertigo-Strategies-Setup.exe (Windows) and Vertigo-Strategies.dmg (Mac, Apple silicon), tests
+# both, and on a push to main publishes them (with update.json) as this repository's newest release: what the download
+# links and every installed copy use. app/ holds the app itself, encrypted; putting a new one there builds nothing.
+# VERTIGO_UPDATE_KEY (optional secret, 40+ random characters) signs each release; once one has gone out signed, keep it.
+# Each build's number is 300 + this workflow's run number: it must only grow.
+name: Build
+
+on:
+  push:
+    branches: [main, try]
+    paths-ignore: ["app/**", "README.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+
+env:
+  PUBLISH: ${{ github.ref == 'refs/heads/main' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - run: pip install tzdata certifi segno cryptography==50.0.1 pytest
+      - run: python -m pytest -q
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt pyinstaller==6.11.1
+      - name: Build
+        shell: bash
+        env:
+          VERTIGO_UPDATE_KEY: ${{ env.PUBLISH == 'true' && secrets.VERTIGO_UPDATE_KEY || '' }}
+        run: |
+          echo "VERSION=$(python release.py version)" >> "$GITHUB_ENV"
+          python release.py stamp $((300 + ${{ github.run_number }})) ${{ github.sha }} "$(python release.py key)"
+          pyinstaller vertigo.spec --noconfirm --log-level WARN
+      - name: Installer
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=$env:VERSION" installer.iss
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item dist\Vertigo-Strategies-Setup.exe out\
+      # installed as the updater does it (silently, reopening), then updated over itself while it's open
+      - name: Install, open, and update over itself
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $env:VERTIGO_DATA_DIR = "$env:RUNNER_TEMP\vertigo-data"
+          $setup = "out\Vertigo-Strategies-Setup.exe"
+          $exe = "$env:LOCALAPPDATA\Programs\Vertigo Strategies\Vertigo Strategies.exe"
+          function Until($what, $seconds, $check) {
+            for ($i = 0; $i -lt $seconds; $i++) { if (& $check) { Write-Host "ok: $what (${i}s)"; return }; Start-Sleep 1 }
+            Write-Host "FAILED: $what"
+            Get-Content "$env:RUNNER_TEMP\install-*.log", "$env:VERTIGO_DATA_DIR\vertigo.log" -ErrorAction SilentlyContinue | Select-Object -Last 60 | Write-Host
+            exit 1
+          }
+          function Running { Get-Process "Vertigo Strategies" -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } }
+          $say = "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CLOSEAPPLICATIONS","/RELAUNCH=1"
+          (Start-Process $setup -ArgumentList ($say + "/LOG=$env:RUNNER_TEMP\install-1.log") -PassThru).WaitForExit()
+          Until "it opened after installing" 60 { Running }
+          $first = (Running | Select-Object -First 1).StartTime
+          Start-Sleep 8
+          (Start-Process $setup -ArgumentList ($say + "/LOG=$env:RUNNER_TEMP\install-2.log") -PassThru).WaitForExit()
+          Until "it reopened after updating over itself" 60 { Running | Where-Object { $_.StartTime -gt $first } }
+          Get-Process "Vertigo Strategies" -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+          $t = Start-Process -FilePath $exe -ArgumentList "--self-test" -PassThru -Wait
+          Get-Content "$env:VERTIGO_DATA_DIR\self-test.json"
+          if ($t.ExitCode -ne 0) { exit 1 }
+          $p = Start-Process -FilePath $exe -ArgumentList "--serve","--port","8798" -PassThru
+          Until "it answers" 30 { try { (Invoke-WebRequest "http://127.0.0.1:8798/about" -UseBasicParsing).StatusCode -eq 200 } catch { $false } }
+          $s = (Invoke-WebRequest "http://127.0.0.1:8798/about" -UseBasicParsing).Content | ConvertFrom-Json
+          Stop-Process -Id $p.Id -Force
+          if ($s.build -ne (300 + ${{ github.run_number }})) { exit 1 }
+      - uses: actions/upload-artifact@v6
+        with: {name: Vertigo-Strategies-Windows, path: out/Vertigo-Strategies-Setup.exe}
+
+  macos:
+    needs: test
+    runs-on: macos-latest          # Apple silicon
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt pyinstaller==6.11.1
+      - name: Build
+        env:
+          VERTIGO_UPDATE_KEY: ${{ env.PUBLISH == 'true' && secrets.VERTIGO_UPDATE_KEY || '' }}
+        run: |
+          python release.py version
+          python release.py stamp $((300 + ${{ github.run_number }})) ${{ github.sha }} "$(python release.py key)"
+          pyinstaller vertigo.spec --noconfirm --log-level WARN
+          codesign --force --deep --sign - "dist/Vertigo Strategies.app"
+          mkdir -p dmg out
+          cp -R "dist/Vertigo Strategies.app" dmg/
+          ln -s /Applications dmg/Applications
+          for i in 1 2 3 4 5; do   # (now and then "Resource busy" on GitHub's Macs)
+            hdiutil create -volname "Vertigo Strategies" -srcfolder dmg -ov -format UDZO out/Vertigo-Strategies.dmg && break
+            sleep 10
+          done
+          test -f out/Vertigo-Strategies.dmg
+      - name: Self-test, and answer
+        run: |
+          export VERTIGO_DATA_DIR="$RUNNER_TEMP/vertigo-data"
+          APP="dist/Vertigo Strategies.app/Contents/MacOS/Vertigo Strategies"
+          "$APP" --self-test
+          "$APP" --serve --port 8798 &
+          sleep 8
+          curl -fsS http://127.0.0.1:8798/about
+          kill $!
+      # the updater's own steps for real: the app out of the .dmg, then swapped in once the "old" app has quit
+      - name: Update in place, as the app does it
+        env:
+          VERTIGO_DATA_DIR: ${{ runner.temp }}/vertigo-update
+        run: |
+          mkdir -p "$RUNNER_TEMP/Apps"
+          cp -R "dist/Vertigo Strategies.app" "$RUNNER_TEMP/Apps/"
+          touch "$RUNNER_TEMP/Apps/Vertigo Strategies.app/old-marker"
+          cp out/Vertigo-Strategies.dmg "$RUNNER_TEMP/new.dmg"
+          python - <<'PY'
+          import os, subprocess, sys, time
+          from pathlib import Path
+          sys.path.insert(0, ".")
+          import updates
+          tmp = Path(os.environ["RUNNER_TEMP"])
+          new = updates.folder() / "1" / updates.MAC_APP
+          new.parent.mkdir(parents=True, exist_ok=True)
+          updates.unpack_mac(tmp / "new.dmg", new)
+          app = tmp / "Apps" / updates.MAC_APP
+          old = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"])
+          updates.swap_mac(new, app, old.pid, relaunch=False)
+          old.wait()
+          for _ in range(60):
+              if app.exists() and not (app / "old-marker").exists():
+                  break
+              time.sleep(0.5)
+          assert app.exists() and not (app / "old-marker").exists(), "not swapped"
+          subprocess.run(["/usr/bin/codesign", "--verify", "--deep", str(app)], check=True)
+          print("ok: swapped in and still signed")
+          PY
+      - uses: actions/upload-artifact@v6
+        with: {name: Vertigo-Strategies-macOS, path: out/Vertigo-Strategies.dmg}
+
+  release:
+    needs: [windows, macos]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERTIGO_UPDATE_KEY: ${{ secrets.VERTIGO_UPDATE_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - run: pip install certifi cryptography==50.0.1
+      - uses: actions/download-artifact@v7
+        with: {pattern: Vertigo-Strategies-*, merge-multiple: true, path: out}
+      - name: Publish, then check what's out as the app asks for it
+        run: |
+          N=$((300 + ${{ github.run_number }}))
+          python release.py publish "build-$N" $N "$GITHUB_SHA" out/Vertigo-Strategies-Setup.exe out/Vertigo-Strategies.dmg
+          sleep 5
+          curl -fsSL "https://github.com/$GH_REPO/releases/latest/download/update.json" | grep -q "build-$N"

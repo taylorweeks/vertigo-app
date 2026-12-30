@@ -2,8 +2,7 @@
 
 # Vertigo Strategies
 
-The Vertigo Strategies portfolio app, for Windows and Mac. This repository is only the download page: it holds the
-installers, not the app's code, which is private.
+Download, open, paste your key. That's all.
 
 | Computer | Download |
 |---|---|
@@ -16,8 +15,11 @@ installers, not the app's code, which is private.
 - **Mac:** open the .dmg and drag Vertigo Strategies into **Applications**, then **System Settings → Privacy &
   Security → Open Anyway**.
 
-**Signing in.** On first open the app makes you a key and a code for your authenticator app; after that it asks for
-both each time it opens. Your data stays on your computer: nothing is uploaded, and a new install starts empty.
+**Signing in.** Paste your key. The first time on a computer you also add an authenticator code to your phone; after
+that Vertigo asks for both each time it opens.
 
-**It keeps itself current.** A newer build downloads in the background and installs when you close the app, or
-straight away with **Restart to update**. Each download is checked against the `update.json` in its release first.
+**It keeps itself current.** A newer version downloads in the background and is used the next time you open Vertigo, or
+straight away with **Restart to update**.
+
+This repository holds only the launcher. Vertigo itself is the encrypted file in `app/`, which opens only with a key, and
+your data stays on your computer.
