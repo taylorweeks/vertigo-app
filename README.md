@@ -23,5 +23,5 @@ code for your authenticator app: save the key, scan the code.
 **It keeps itself current.** A newer version downloads in the background and is used the next time you open Vertigo, or
 straight away with **Restart to update**.
 
-This repository holds only the launcher. Vertigo itself is the encrypted file in `app/`, which opens only with a setup file or a key, and
-your data stays on your computer.
+This repository holds only the launcher. Vertigo itself is the encrypted file in `app/`, which opens only with
+a setup file or a key, and your data stays on your computer.

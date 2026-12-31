@@ -52,6 +52,12 @@ def kept_for_key() -> str:
         return ""
 
 
+def owners() -> str:
+    """The setup file, when it's inside this build: the owner's own copy, never one published here."""
+    f = here() / "owner.txt"
+    return f.read_text(encoding="utf-8") if f.exists() else ""
+
+
 class Launcher:
     def __init__(self, app_port: int = 0):
         self.token = secrets.token_urlsafe(32)      # only the page this program served may ask it anything
@@ -219,11 +225,16 @@ def handler(launcher: Launcher):
             self._json({"error": "Forbidden"}, 403)
             return False
 
+        def _own(self) -> str:
+            """The owner's copy makes the first key by itself; once there is one, only the setup file replaces it."""
+            return "" if kept_for_key() else owners()
+
         def do_GET(self):
             if not self._here():
                 return
             if self.path == "/":
-                about = {"token": launcher.token, "has_key": bool(kept_for_key()), "version": VERSION}
+                about = {"token": launcher.token, "has_key": bool(kept_for_key()),
+                         "owner": bool(owners()), "version": VERSION}
                 self._send(page.replace("/*ABOUT*/{}", json.dumps(about)).encode(), "text/html; charset=utf-8")
             elif self.path == "/icon.png":
                 self._send(icon, "image/png")
@@ -245,7 +256,7 @@ def handler(launcher: Launcher):
                 return self._json({"error": "Not found"}, 404)
             try:
                 b = json.loads(raw or b"{}")
-                got = (launcher.set_up(b.get("setup")) if self.path == "/set-up" else
+                got = (launcher.set_up(b.get("setup") or self._own()) if self.path == "/set-up" else
                        launcher.sign_in(b.get("key"), b.get("code"), b.get("recovery")))
                 self._json(got, 200 if got.get("url") else 403)
             except Refused as e:

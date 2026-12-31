@@ -54,7 +54,7 @@ button:disabled { opacity: .5; cursor: default; }
   <section id="setup" hidden>
     <h1>Make your key</h1>
     <div class="card">
-      <p class="sub">Choose your setup file, once on this computer. Vertigo then makes your key and the QR code for your phone.</p>
+      <p class="sub" id="setupSays">Choose your setup file, once on this computer. Vertigo then makes your key and the QR code for your phone.</p>
       <button type="button" id="choose">Choose setup file</button>
       <input type="file" id="file" accept=".txt" hidden>
       <p class="error" id="setupError" role="alert"></p>
@@ -101,7 +101,13 @@ $("form").addEventListener("submit", async (e) => {
   const ok = await ask("/sign-in", { key: $("key").value, code: recovery ? "" : f.value, recovery: recovery ? f.value : "" }, $("go"), "Signing in…", $("error"));
   if (!ok && $("key").value) { f.value = ""; f.focus(); }
 });
-$("choose").addEventListener("click", () => $("file").click());
+// (the owner's own copy has the setup file in it: one click makes the first key)
+const own = ABOUT.owner && !ABOUT.has_key;
+if (own) {
+  $("setupSays").textContent = "Vertigo makes your key and a QR code for your phone.";
+  $("choose").textContent = "Make my key";
+}
+$("choose").addEventListener("click", () => own ? ask("/set-up", {}, $("choose"), "Making your key…", $("setupError")) : $("file").click());
 $("file").addEventListener("change", async () => {
   const file = $("file").files[0];
   if (!file) return;
