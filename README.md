@@ -15,11 +15,13 @@ Download, open, paste your key. That's all.
 - **Mac:** open the .dmg and drag Vertigo Strategies into **Applications**, then **System Settings → Privacy &
   Security → Open Anyway**.
 
-**Signing in.** Paste your key. The first time on a computer you also add an authenticator code to your phone; after
-that Vertigo asks for both each time it opens.
+**Your key.** The first time on a computer, choose your setup file. Vertigo makes your key and shows it once, with a QR
+code for your authenticator app: save the key, scan the code.
+
+**Signing in.** Paste your key and type the 6-digit code from your authenticator app.
 
 **It keeps itself current.** A newer version downloads in the background and is used the next time you open Vertigo, or
 straight away with **Restart to update**.
 
-This repository holds only the launcher. Vertigo itself is the encrypted file in `app/`, which opens only with a key, and
+This repository holds only the launcher. Vertigo itself is the encrypted file in `app/`, which opens only with a setup file or a key, and
 your data stays on your computer.

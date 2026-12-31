@@ -29,6 +29,7 @@ button { font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 14px;
   border: 1px solid var(--text); background: var(--text); color: var(--bg); }
 button.link { background: none; border: 0; padding: 0; color: var(--muted); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
 button:disabled { opacity: .5; cursor: default; }
+.sub { color: var(--muted); margin: 0 0 14px; }
 .error { color: var(--bad); margin: 12px 0 0; }
 .error:empty { display: none; }
 .foot { margin-top: 18px; text-align: center; }
@@ -38,49 +39,78 @@ button:disabled { opacity: .5; cursor: default; }
 <body>
 <main>
   <div class="brand"><img src="icon.png" alt="" width="28" height="28"><span>Vertigo Strategies</span></div>
-  <h1>Sign in</h1>
-  <form class="card" id="form" autocomplete="off">
-    <label for="key">Key</label><input id="key" class="key secret" autocomplete="off" spellcheck="false" autofocus>
-    <div id="withCode" hidden><label for="code">Code from your authenticator</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></div>
-    <div id="withRecovery" hidden><label for="recovery">Recovery code</label><input id="recovery" class="key" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></div>
-    <button id="go" type="submit">Sign in</button>
-    <p class="error" id="error" role="alert"></p>
-  </form>
-  <p class="foot" id="foot" hidden><button class="link" type="button" id="toggle">Lost your phone? Use a recovery code</button></p>
+  <section id="signIn">
+    <h1>Sign in</h1>
+    <form class="card" id="form" autocomplete="off">
+      <label for="key">Key</label><input id="key" class="key secret" autocomplete="off" spellcheck="false">
+      <div id="withCode"><label for="code">Code from your authenticator</label><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="8"></div>
+      <div id="withRecovery" hidden><label for="recovery">Recovery code</label><input id="recovery" class="key" autocomplete="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX"></div>
+      <button id="go" type="submit">Sign in</button>
+      <p class="error" id="error" role="alert"></p>
+    </form>
+    <p class="foot"><button class="link" type="button" id="toggle">Lost your phone? Use a recovery code</button></p>
+    <p class="foot"><button class="link" type="button" id="toSetup">Make a new key</button></p>
+  </section>
+  <section id="setup" hidden>
+    <h1>Make your key</h1>
+    <div class="card">
+      <p class="sub">Choose your setup file, once on this computer. Vertigo then makes your key and the QR code for your phone.</p>
+      <button type="button" id="choose">Choose setup file</button>
+      <input type="file" id="file" accept=".txt" hidden>
+      <p class="error" id="setupError" role="alert"></p>
+    </div>
+    <p class="foot" id="back" hidden><button class="link" type="button" id="toSignIn">Back</button></p>
+  </section>
 </main>
 <script>
 const ABOUT = /*ABOUT*/{};
 const $ = (id) => document.getElementById(id);
-let needsCode = !!ABOUT.needs_code, recovery = false;
+let recovery = false;
+function show(setup) {
+  $("setup").hidden = !setup; $("signIn").hidden = setup; $("back").hidden = !ABOUT.has_key;
+  if (!setup) $("key").focus();
+}
 function draw() {
-  $("withCode").hidden = !needsCode || recovery;
-  $("withRecovery").hidden = !needsCode || !recovery;
-  $("foot").hidden = !needsCode;
+  $("withCode").hidden = recovery; $("withRecovery").hidden = !recovery;
   $("toggle").textContent = recovery ? "Use the code from your authenticator" : "Lost your phone? Use a recovery code";
 }
-$("toggle").addEventListener("click", () => { recovery = !recovery; $("error").textContent = ""; draw(); $(recovery ? "recovery" : "code").focus(); });
-$("form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  $("go").disabled = true; $("go").textContent = "Signing in…"; $("error").textContent = "";
+async function ask(path, body, button, busy, error) {
+  const said = button.textContent;
+  button.disabled = true; button.textContent = busy; error.textContent = "";
   const watch = setInterval(async () => {
-    const p = (await (await fetch("/progress")).json().catch(() => ({}))).progress;
-    if (p != null) $("go").textContent = `Downloading the app… ${Math.round(p * 100)}%`;
+    const p = (await fetch("/progress").then((r) => r.json()).catch(() => ({}))).progress;
+    if (p != null) button.textContent = `Downloading the app… ${Math.round(p * 100)}%`;
   }, 500);
   let d;
   try {
-    const r = await fetch("/sign-in", { method: "POST", headers: { "Content-Type": "application/json", "X-Launcher": ABOUT.token },
-      body: JSON.stringify({ key: $("key").value, code: recovery ? "" : $("code").value, recovery: recovery ? $("recovery").value : "" }) });
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Launcher": ABOUT.token }, body: JSON.stringify(body) });
     d = await r.json();
   } catch { d = { error: "Vertigo stopped answering. Close it and open it again" }; }
   clearInterval(watch);
-  if (d.url) { $("key").value = ""; location.replace(d.url); return; }
-  $("go").disabled = false; $("go").textContent = "Sign in";
-  if (d.needs_code) needsCode = true;
-  draw();
-  $("error").textContent = d.error || "That didn't work";
-  if (needsCode && $("key").value) { const f = $(recovery ? "recovery" : "code"); f.value = ""; f.focus(); }
+  if (d.url) { $("key").value = ""; location.replace(d.url); return true; }
+  button.disabled = false; button.textContent = said;
+  error.textContent = d.error || "That didn't work";
+  return false;
+}
+$("toggle").addEventListener("click", () => { recovery = !recovery; $("error").textContent = ""; draw(); $(recovery ? "recovery" : "code").focus(); });
+$("toSetup").addEventListener("click", () => show(true));
+$("toSignIn").addEventListener("click", () => show(false));
+$("form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = $(recovery ? "recovery" : "code");
+  const ok = await ask("/sign-in", { key: $("key").value, code: recovery ? "" : f.value, recovery: recovery ? f.value : "" }, $("go"), "Signing in…", $("error"));
+  if (!ok && $("key").value) { f.value = ""; f.focus(); }
+});
+$("choose").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  const text = file.size < 20000 ? await file.text() : "";
+  $("file").value = "";
+  await ask("/set-up", { setup: text }, $("choose"), "Opening…", $("setupError"));
 });
 draw();
+show(!ABOUT.has_key);
 </script>
 </body>
 </html>

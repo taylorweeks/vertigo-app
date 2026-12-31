@@ -1,7 +1,11 @@
 """The app's package: one file sealed with AES-256-GCM that only a key opens. Its number and version can be read
-without the key; anything changed, or sealed with another key, doesn't open."""
+without the key; anything changed, or sealed with another key, doesn't open.
+
+What opens it is the setup code, in the owner's setup file. The app keeps it on each computer only sealed under the key
+made there, so afterwards that key opens the app (setup_code)."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import io
@@ -36,6 +40,16 @@ def opened(raw: bytes, key: str) -> tuple[dict, dict[str, bytes]]:
         raise WrongKey("doesn't open") from None
     with zipfile.ZipFile(io.BytesIO(plain)) as z:
         return json.loads(head), {n: z.read(n) for n in z.namelist()}
+
+
+def setup_code(key: str, kept: str) -> str:
+    """The setup code, which the app keeps sealed under the key made on this computer."""
+    raw = base64.b64decode(kept)
+    under = hmac.new("".join(key.split()).encode(), b"vertigo own key 1", hashlib.sha256).digest()
+    try:
+        return AESGCM(under).decrypt(raw[:12], raw[12:], b"vertigo setup").decode()
+    except (InvalidTag, ValueError):
+        raise WrongKey("doesn't open") from None
 
 
 def unpack(files: dict[str, bytes], folder: Path) -> None:

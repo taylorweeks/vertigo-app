@@ -12,7 +12,7 @@ import pytest
 import package
 import updates
 import vertigo_app
-from sealed import APP, KEY, put, seal
+from sealed import APP, KEY, MINE, key_made, put, seal
 
 
 class _Quiet(SimpleHTTPRequestHandler):
@@ -36,55 +36,63 @@ def out(tmp_path, monkeypatch):
             del sys.modules[name]
 
 
-def test_the_key_opens_the_app_and_the_app_asks_for_the_code(out):
+def test_the_setup_file_opens_the_page_that_makes_a_key(out):
     put(out, 1)
     a = vertigo_app.Launcher()
-    assert a.sign_in(KEY)["needs_code"]
-    assert a.sign_in(f"  {KEY[:20]}\n{KEY[20:]} ", "123456")["url"].endswith("#session=1.0.0")   # (pasted with a line break)
+    with pytest.raises(vertigo_app.Refused, match="setup file"):      # no key was made here yet
+        a.sign_in(MINE, "123456")
+    for text in ["", "hello", KEY[:-1], KEY + "x"]:
+        with pytest.raises(vertigo_app.Refused, match="isn't a Vertigo setup file"):
+            a.set_up(text)
+    with pytest.raises(vertigo_app.Refused, match="isn't right"):
+        a.set_up("vertigo1." + "x" * 43)
+    assert a.core is None and updates.kept() == []
+    assert a.set_up(f"\ufeffVertigo\r\n{KEY}\r\n")["url"].endswith("#setup=1.0.0")
 
 
-def test_a_wrong_key_opens_nothing(out):
+def test_the_key_made_here_opens_the_app(out, tmp_path):
     put(out, 1)
+    key_made(tmp_path / "data")
     a = vertigo_app.Launcher()
-    for key in ["", "hello", "vertigo1." + "x" * 43]:
+    for key in ["", "hello", KEY, "vertigo1." + "x" * 43]:
         with pytest.raises(vertigo_app.Refused):
             a.sign_in(key, "123456")
-    assert a.core is None and updates.kept() == []
-    a.sign_in(KEY)
-    with pytest.raises(vertigo_app.Refused, match="isn't right"):    # nor once the app is open
+    assert a.core is None
+    assert a.sign_in(MINE)["needs_code"]
+    assert a.sign_in(f"  {MINE[:20]}\n{MINE[20:]} ", "123456")["url"].endswith("#session=1.0.0")   # (with a line break)
+    with pytest.raises(vertigo_app.Refused, match="isn't right"):     # nor another once the app is open
         a.sign_in("vertigo1." + "x" * 43, "123456")
 
 
-def test_offline_it_opens_the_one_kept(out, monkeypatch):
+def test_offline_it_opens_the_one_kept(out, tmp_path, monkeypatch):
     put(out, 1)
-    vertigo_app.Launcher().sign_in(KEY)
+    vertigo_app.Launcher().set_up(KEY)
+    key_made(tmp_path / "data")
     monkeypatch.setenv("VERTIGO_APP_BASE", "http://127.0.0.1:9")
-    assert vertigo_app.Launcher().sign_in(KEY, "123456")["url"]
-    with pytest.raises(vertigo_app.Refused, match="isn't right"):
-        vertigo_app.Launcher().sign_in("vertigo1." + "x" * 43)
+    assert vertigo_app.Launcher().sign_in(MINE, "123456")["url"]
 
 
 def test_offline_with_none_kept_it_says_so(out, monkeypatch):
     monkeypatch.setenv("VERTIGO_APP_BASE", "http://127.0.0.1:9")
     with pytest.raises(vertigo_app.Refused, match="internet"):
-        vertigo_app.Launcher().sign_in(KEY)
+        vertigo_app.Launcher().set_up(KEY)
 
 
 def test_one_that_doesnt_start_gives_way_to_the_one_before(out):
     put(out, 1, "1.0.0")
-    vertigo_app.Launcher().sign_in(KEY)
+    vertigo_app.Launcher().set_up(KEY)
     put(out, 2, "1.1.0", launch=b"raise RuntimeError('broken')")
     a = vertigo_app.Launcher()
-    assert a.sign_in(KEY, "123456")["url"].endswith("1.0.0") and a.using == 1
+    assert a.set_up(KEY)["url"].endswith("1.0.0") and a.using == 1
     put(out, 3, "1.2.0")
-    assert vertigo_app.Launcher().sign_in(KEY, "123456")["url"].endswith("1.2.0")
+    assert vertigo_app.Launcher().set_up(KEY)["url"].endswith("1.2.0")
 
 
 def test_an_older_one_is_never_taken(out):
     put(out, 5, "1.5.0")
-    vertigo_app.Launcher().sign_in(KEY)
+    vertigo_app.Launcher().set_up(KEY)
     put(out, 4, "1.4.0")
-    assert vertigo_app.Launcher().sign_in(KEY, "123456")["url"].endswith("1.5.0")
+    assert vertigo_app.Launcher().set_up(KEY)["url"].endswith("1.5.0")
 
 
 def test_a_changed_package_doesnt_open():
@@ -120,9 +128,9 @@ def test_only_the_page_it_served_may_ask(out):
         except urllib.error.HTTPError as e:
             return e.code, e.read().decode()
     assert a.token in ask("/")[1]
-    assert ask("/sign-in", {"key": KEY})[0] == 403
-    assert ask("/sign-in", {"key": KEY}, **{"X-Launcher": a.token, "Host": "localhost.evil.com"})[0] == 403
+    assert ask("/set-up", {"setup": KEY})[0] == 403
+    assert ask("/set-up", {"setup": KEY}, **{"X-Launcher": a.token, "Host": "localhost.evil.com"})[0] == 403
     assert ask("/", Host="127.0.0.1.evil.com")[0] == 403
-    status, said = ask("/sign-in", {"key": KEY, "code": "123456"}, **{"X-Launcher": a.token})
+    status, said = ask("/set-up", {"setup": KEY}, **{"X-Launcher": a.token})
     assert status == 200 and json.loads(said)["url"]
     httpd.shutdown()

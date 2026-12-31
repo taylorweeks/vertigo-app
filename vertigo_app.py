@@ -1,7 +1,8 @@
-"""The Vertigo Strategies launcher: a window that asks for your key, opens the app's encrypted package with it
-(package.py), and runs the app. Without the key there's nothing to run: this repository holds only the launcher.
+"""The Vertigo Strategies launcher: a window that signs you in, opens the app's encrypted package (package.py), and runs
+the app. Without the setup file or a key there's nothing to run: this repository holds only the launcher.
 
-The key stays in memory while the app is open (to open updates) and is never written down.
+The first time on a computer, the owner's setup file opens the app, which makes a key and shows it once with a QR code.
+From then on that key, with the authenticator's code, opens it. Neither is ever written down here.
 """
 from __future__ import annotations
 
@@ -35,20 +36,20 @@ class Refused(Exception):
 WRONG = "That key isn't right"
 
 
-def has_code() -> bool:
-    """Whether an authenticator is set up on this computer, so the page asks for its code straight away."""
+def kept_for_key() -> str:
+    """The setup code as the app keeps it here, sealed under the key made on this computer ("" when none was)."""
     db = data_dir() / "vertigo.db"
     if not db.exists():
-        return False
+        return ""
     try:
         con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
         try:
             row = con.execute("SELECT value FROM meta WHERE key='auth'").fetchone()
         finally:
             con.close()
-        return bool(row and (json.loads(row[0]) or {}).get("code"))
+        return str((json.loads(row[0]) or {}).get("opens") or "") if row else ""
     except (sqlite3.Error, ValueError, AttributeError):
-        return False
+        return ""
 
 
 class Launcher:
@@ -63,18 +64,37 @@ class Launcher:
         self.progress: float | None = None
 
     def sign_in(self, key: str, code: str = "", recovery: str = "") -> dict:
+        """With the key made on this computer, and the authenticator's code."""
         key = "".join(str(key or "").split())
         if not key:
             raise Refused("Paste your key")
         if not key.startswith(package.KEY_PREFIX):
             raise Refused(f"A Vertigo key starts with {package.KEY_PREFIX}")
+        kept = kept_for_key()
+        if not kept:
+            raise Refused("There's no key on this computer yet: choose your setup file")
+        try:
+            opens = package.setup_code(key, kept)
+        except package.WrongKey:
+            raise Refused(WRONG) from None
         with self.lock:
-            if self.core is None:
-                self._open(key)
-            else:
-                self._read(self.using, key)         # (the app is open: the key must still be the one that opens it)
-            return self.core.open_app(key=key, code=str(code or ""), recovery=str(recovery or ""),
+            self._open(opens)
+            return self.core.open_app(key=key, code=str(code or ""), recovery=str(recovery or ""), opens=opens,
                                       updates=self.updater, port=self.app_port)
+
+    def set_up(self, text: str) -> dict:
+        """With the setup file: the app opens on a page that makes a key."""
+        found = re.search(r"vertigo1\.[\w-]{43}(?![\w-])", str(text or ""))
+        if not found:
+            raise Refused("That isn't a Vertigo setup file")
+        with self.lock:
+            try:
+                self._open(found[0])
+            except Refused as e:
+                raise Refused("That setup file isn't right") if str(e) == WRONG else e from None
+            if not hasattr(self.core, "set_up"):
+                raise Refused("A new version is on its way: try again in a few minutes")
+            return self.core.set_up(opens=found[0], updates=self.updater, port=self.app_port)
 
     def _read(self, number: int, key: str) -> tuple[dict, dict]:
         try:
@@ -105,6 +125,10 @@ class Launcher:
             self.progress = None
 
     def _open(self, key: str) -> None:
+        """The app loaded, opened with the setup code `key` (which must open it even when it's loaded already)."""
+        if self.core is not None:
+            self._read(self.using, key)
+            return
         trouble = self._newest(key)
         numbers = updates.kept()
         if not numbers:
@@ -199,7 +223,7 @@ def handler(launcher: Launcher):
             if not self._here():
                 return
             if self.path == "/":
-                about = {"token": launcher.token, "needs_code": has_code(), "version": VERSION}
+                about = {"token": launcher.token, "has_key": bool(kept_for_key()), "version": VERSION}
                 self._send(page.replace("/*ABOUT*/{}", json.dumps(about)).encode(), "text/html; charset=utf-8")
             elif self.path == "/icon.png":
                 self._send(icon, "image/png")
@@ -217,11 +241,12 @@ def handler(launcher: Launcher):
                 return
             if not secrets.compare_digest(self.headers.get("X-Launcher") or "", launcher.token):
                 return self._json({"error": "Forbidden"}, 403)
-            if self.path != "/sign-in":
+            if self.path not in ("/sign-in", "/set-up"):
                 return self._json({"error": "Not found"}, 404)
             try:
                 b = json.loads(raw or b"{}")
-                got = launcher.sign_in(b.get("key"), b.get("code"), b.get("recovery"))
+                got = (launcher.set_up(b.get("setup")) if self.path == "/set-up" else
+                       launcher.sign_in(b.get("key"), b.get("code"), b.get("recovery")))
                 self._json(got, 200 if got.get("url") else 403)
             except Refused as e:
                 self._json({"error": str(e)}, 403)
