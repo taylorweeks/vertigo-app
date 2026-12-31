@@ -12,7 +12,7 @@ from typing import Any
 import certifi
 
 NAME = "Vertigo Strategies"
-VERSION = "1.1.1"
+VERSION = "1.1.0"
 TLS = ssl.create_default_context(cafile=certifi.where())
 
 

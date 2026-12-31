@@ -34,7 +34,7 @@ for name in stdlib:
         pass
 (ROOT / "modules.json").write_text(json.dumps(usable))
 
-datas = [(str(ROOT / n), ".") for n in ("launcher.html", "icon.png", "modules.json", "build.json", "owner.txt") if (ROOT / n).exists()]
+datas = [(str(ROOT / n), ".") for n in ("launcher.html", "icon.png", "modules.json", "build.json") if (ROOT / n).exists()]
 binaries, hidden = [], list(usable)
 for pkg in ("webview", "tzdata", "certifi", "segno"):
     d, b, h = collect_all(pkg)

@@ -29,7 +29,6 @@ jobs:
         with: {python-version: "3.12"}
       - run: pip install tzdata certifi segno cryptography==50.0.1 pytest
       - run: python -m pytest -q
-      - run: test ! -e owner.txt        # (the owner's setup file never goes out from here)
 
   windows:
     needs: test

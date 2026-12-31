@@ -64,32 +64,6 @@ def test_the_key_made_here_opens_the_app(out, tmp_path):
         a.sign_in("vertigo1." + "x" * 43, "123456")
 
 
-def test_the_owners_copy_makes_the_first_key_by_itself_and_no_other(out, tmp_path, monkeypatch):
-    put(out, 1)
-    (tmp_path / "built").mkdir()
-    for name in ("launcher.html", "icon.png"):
-        (tmp_path / "built" / name).write_bytes((vertigo_app.here() / name).read_bytes())
-    (tmp_path / "built" / "owner.txt").write_text(KEY)
-    monkeypatch.setattr(vertigo_app, "here", lambda: tmp_path / "built")
-    a = vertigo_app.Launcher()
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), vertigo_app.handler(a))
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    base = f"http://127.0.0.1:{httpd.server_address[1]}"
-
-    def set_up():
-        r = urllib.request.Request(base + "/set-up", b"{}", {"X-Launcher": a.token})
-        try:
-            return json.load(urllib.request.urlopen(r))
-        except urllib.error.HTTPError as e:
-            return json.load(e)
-    page = urllib.request.urlopen(base + "/").read().decode()
-    assert '"owner": true' in page and KEY not in page
-    assert "#setup=" in set_up()["url"]
-    key_made(tmp_path / "data")
-    assert "isn't a Vertigo setup file" in set_up()["error"]
-    httpd.shutdown()
-
-
 def test_offline_it_opens_the_one_kept(out, tmp_path, monkeypatch):
     put(out, 1)
     vertigo_app.Launcher().set_up(KEY)
